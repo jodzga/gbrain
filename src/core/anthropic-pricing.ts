@@ -17,7 +17,7 @@
  */
 
 import { CANONICAL_PRICING, type ModelPricing } from './model-pricing.ts';
-import { splitProviderModelId } from './model-id.ts';
+import { splitProviderModelId, stripGatewayModelAlias } from './model-id.ts';
 
 export type { ModelPricing };
 
@@ -57,7 +57,8 @@ export function estimateMaxCostUsd(
   let p: ModelPricing | undefined = ANTHROPIC_PRICING[modelId];
   if (!p) {
     const { model: tail } = splitProviderModelId(modelId);
-    if (tail) p = ANTHROPIC_PRICING[tail];
+    // Also try the canonical id with any Databricks AI Gateway alias (system.ai.* / databricks-*) stripped.
+    if (tail) p = ANTHROPIC_PRICING[tail] ?? ANTHROPIC_PRICING[stripGatewayModelAlias(tail)];
   }
   if (!p) return null;
   return (

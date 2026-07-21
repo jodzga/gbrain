@@ -34,7 +34,7 @@
  * per-MTok, char-based).
  */
 
-import { splitProviderModelId } from './model-id.ts';
+import { splitProviderModelId, stripGatewayModelAlias } from './model-id.ts';
 
 export interface ModelPricing {
   /** USD per 1M input tokens. */
@@ -110,5 +110,9 @@ export function canonicalLookup(
   const { provider, model } = splitProviderModelId(modelId);
   if (!model) return undefined;
   const key = provider ? `${provider}:${model}` : `anthropic:${model}`;
-  return CANONICAL_PRICING[key];
+  const hit = CANONICAL_PRICING[key];
+  if (hit) return hit;
+  // 3. Databricks AI Gateway aliases (system.ai.* / databricks-*) price as their canonical vendor id.
+  const canonical = stripGatewayModelAlias(key);
+  return canonical !== key ? CANONICAL_PRICING[canonical] : undefined;
 }

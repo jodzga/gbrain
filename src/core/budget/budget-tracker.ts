@@ -33,7 +33,7 @@ import { dirname } from 'node:path';
 import { gbrainPath } from '../config.ts';
 import { ANTHROPIC_PRICING, type ModelPricing } from '../anthropic-pricing.ts';
 import { EMBEDDING_PRICING, lookupEmbeddingPrice } from '../embedding-pricing.ts';
-import { splitProviderModelId } from '../model-id.ts';
+import { splitProviderModelId, stripGatewayModelAlias } from '../model-id.ts';
 import { isoWeekFilename, resolveAuditDir } from '../audit-week-file.ts';
 
 export type BudgetKind = 'chat' | 'embed' | 'rerank';
@@ -191,7 +191,8 @@ function lookupPricing(modelId: string, kind: BudgetKind): ModelPricing | null {
   if (bare) return bare;
   const { provider: providerId, model: modelTail } = splitProviderModelId(modelId);
   if (modelTail) {
-    const tailHit = ANTHROPIC_PRICING[modelTail];
+    // Also try the canonical id with any Databricks AI Gateway alias (system.ai.* / databricks-*) stripped.
+    const tailHit = ANTHROPIC_PRICING[modelTail] ?? ANTHROPIC_PRICING[stripGatewayModelAlias(modelTail)];
     if (tailHit) return tailHit;
   }
   // v0.40.6.1: zero-price local-inference rerank providers so the budget

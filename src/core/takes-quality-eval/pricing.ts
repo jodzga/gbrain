@@ -18,6 +18,7 @@
  */
 
 import { canonicalLookup } from '../model-pricing.ts';
+import { stripGatewayModelAlias } from '../model-id.ts';
 
 export interface ModelPricing {
   /** USD per 1M input tokens. */
@@ -74,7 +75,8 @@ export class PricingNotFoundError extends Error {
  * isn't in the table — caller catches and surfaces the actionable message.
  */
 export function getPricing(modelId: string): ModelPricing {
-  const p = MODEL_PRICING[modelId];
+  // Also match on the canonical id with any Databricks AI Gateway alias (system.ai.* / databricks-*) stripped.
+  const p = MODEL_PRICING[modelId] ?? MODEL_PRICING[stripGatewayModelAlias(modelId)];
   if (!p) throw new PricingNotFoundError(modelId);
   return p;
 }

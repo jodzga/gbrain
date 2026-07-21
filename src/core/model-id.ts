@@ -64,6 +64,21 @@ export function splitProviderModelId(input: string | null | undefined): SplitPro
 }
 
 /**
+ * Strip a Databricks AI Gateway model alias back to its canonical vendor id — FOR PRICING/LOOKUP
+ * ONLY, never for the id actually sent to a provider. The gateway serves Anthropic models as
+ * `system.ai.claude-…` or `databricks-claude-…`; the price tables are keyed by the canonical
+ * `claude-…` id. Removes the alias prefix right after any `provider:` / `provider/` separator (or at
+ * the start of a bare id); everything else is left intact.
+ *   - `anthropic:system.ai.claude-opus-4-8`   → `anthropic:claude-opus-4-8`
+ *   - `anthropic:databricks-claude-haiku-4-5`  → `anthropic:claude-haiku-4-5`
+ *   - `system.ai.claude-opus-4-8`              → `claude-opus-4-8`
+ *   - `anthropic:claude-opus-4-8`              → unchanged
+ */
+export function stripGatewayModelAlias(modelId: string): string {
+  return modelId.replace(/(^|[:/])(?:system\.ai\.|databricks-)/, '$1');
+}
+
+/**
  * v0.41.x (#1698) — canonical `provider:model` normalizer shared by every chat-adapter
  * site that used to inline the colon-only `x.includes(':') ? x : `anthropic:${x}`` check.
  * That inline silently mangled slash form: `anthropic/claude-sonnet-4-6` (no colon) became
