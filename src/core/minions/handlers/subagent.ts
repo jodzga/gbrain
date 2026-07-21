@@ -38,6 +38,7 @@ import type { BrainEngine } from '../../engine.ts';
 import type { GBrainConfig } from '../../config.ts';
 import { loadConfig } from '../../config.ts';
 import { buildBrainTools, filterAllowedTools } from '../tools/brain-allowlist.ts';
+import { resolveAnthropicGateway } from '../../ai/anthropic-gateway.ts';
 import {
   acquireLease,
   releaseLease,
@@ -165,7 +166,22 @@ export function makeSubagentHandler(deps: SubagentDeps) {
   // lives at sdk.messages.create. Assigning sdk.messages directly gets the
   // right object; JS method-call semantics preserve `this` at the call
   // site (subagent.ts invokes client.create(...) with client === sdk.messages).
-  const makeAnthropic = deps.makeAnthropic ?? (() => new Anthropic());
+  const makeAnthropic =
+    deps.makeAnthropic ??
+    (() => {
+      // Databricks AI Gateway (Anthropic-compatible surface) when configured —
+      // Bearer auth + custom headers via a fetch wrapper. No gateway env →
+      // classic `new Anthropic()` (reads ANTHROPIC_API_KEY), unchanged.
+      const gw = resolveAnthropicGateway({ base_urls: {}, env: process.env });
+      return gw
+        ? new Anthropic({
+            apiKey: 'gateway',
+            baseURL: gw.baseURL,
+            fetch: gw.fetch,
+            defaultHeaders: gw.headers,
+          })
+        : new Anthropic();
+    });
   const client: MessagesClient = deps.client ?? makeAnthropic().messages;
   const config = deps.config ?? loadConfig() ?? ({ engine: 'postgres' } as GBrainConfig);
   const rateLeaseKey = deps.rateLeaseKey ?? DEFAULT_RATE_KEY;

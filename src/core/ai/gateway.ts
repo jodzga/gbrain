@@ -28,6 +28,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { resolveAnthropicGateway } from './anthropic-gateway.ts';
 import { z } from 'zod';
 
 import {
@@ -2131,6 +2132,11 @@ function instantiateExpansion(recipe: Recipe, modelId: string, cfg: AIGatewayCon
       return createGoogleGenerativeAI({ apiKey }).languageModel(modelId);
     }
     case 'native-anthropic': {
+      // Databricks AI Gateway (Anthropic-compatible surface) when configured —
+      // Bearer auth + custom headers via a fetch wrapper, base URL redirected.
+      // No gateway env → classic api.anthropic.com + x-api-key (unchanged).
+      const gw = resolveAnthropicGateway(cfg);
+      if (gw) return createAnthropic({ apiKey: 'gateway', baseURL: gw.aiSdkBaseURL, fetch: gw.fetch }).languageModel(modelId);
       const apiKey = cfg.env.ANTHROPIC_API_KEY;
       if (!apiKey) throw new AIConfigError(`Anthropic expansion requires ANTHROPIC_API_KEY.`, recipe.setup_hint);
       return createAnthropic({ apiKey }).languageModel(modelId);
@@ -2503,6 +2509,11 @@ function instantiateChat(recipe: Recipe, modelId: string, cfg: AIGatewayConfig):
       return createGoogleGenerativeAI({ apiKey }).languageModel(modelId);
     }
     case 'native-anthropic': {
+      // Databricks AI Gateway (Anthropic-compatible surface) when configured —
+      // Bearer auth + custom headers via a fetch wrapper, base URL redirected.
+      // No gateway env → classic api.anthropic.com + x-api-key (unchanged).
+      const gw = resolveAnthropicGateway(cfg);
+      if (gw) return createAnthropic({ apiKey: 'gateway', baseURL: gw.aiSdkBaseURL, fetch: gw.fetch }).languageModel(modelId);
       const apiKey = cfg.env.ANTHROPIC_API_KEY;
       if (!apiKey) throw new AIConfigError(`Anthropic chat requires ANTHROPIC_API_KEY.`, recipe.setup_hint);
       return createAnthropic({ apiKey }).languageModel(modelId);
