@@ -2123,7 +2123,7 @@ export async function runServeHttp(engine: BrainEngine, options: ServeHttpOption
   // ---------------------------------------------------------------------------
   const clientCount = await sql`SELECT count(*)::int as count FROM oauth_clients`;
 
-  app.listen(port, bind, () => {
+  const server = app.listen(port, bind, () => {
     console.error(`
 ╔══════════════════════════════════════════════════════╗
 ║  GBrain MCP Server v${VERSION.padEnd(37)}║
@@ -2148,4 +2148,9 @@ ${suppressBootstrapPrint
     : `║  Admin Token (paste into /admin login):              ║\n║  ${bootstrapToken.substring(0, 50)}  ║\n║  ${bootstrapToken.substring(50).padEnd(50)}  ║\n╚══════════════════════════════════════════════════════╝`}
 `);
   });
+  // Long tool calls (brainstorm ~2-3 min; think tens of seconds) BLOCK the /mcp response with no
+  // bytes sent — disable the socket-inactivity + total-request timeouts so the connection isn't cut
+  // mid-run. Internal, bearer-auth'd server on the box; node:http + Bun honor these on the server.
+  server.timeout = 0;
+  server.requestTimeout = 0;
 }

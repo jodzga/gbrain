@@ -8,6 +8,7 @@ import { resolve, relative, sep } from 'path';
 import type { BrainEngine } from './engine.ts';
 import { clampSearchLimit } from './engine.ts';
 import type { GBrainConfig } from './config.ts';
+import type { BrainstormResult } from './brainstorm/orchestrator.ts';
 import type { PageType } from './types.ts';
 import { importFromContent } from './import-file.ts';
 import { writePageThrough } from './write-through.ts';
@@ -5019,6 +5020,113 @@ const run_skillopt: Operation = {
   },
 };
 
+/** Compact MCP shape for a brainstorm run: only the ideas that passed the judge, with citations +
+ *  score + note, plus counts and cost. Keeps a ~72-idea run from flooding the caller's context;
+ *  `verbose:true` returns the full BrainstormResult instead. */
+export function compactBrainstorm(r: BrainstormResult): unknown {
+  const passed = r.ideas.filter((i) => i.passes);
+  return {
+    question: r.question,
+    profile: r.profile_label,
+    idea_count: passed.length,
+    total_generated: r.ideas.length,
+    judge_failed: r.judge_failed,
+    short_of_target: r.short_of_target,
+    ideas: passed.map((i) => ({
+      text: i.text,
+      close_slug: i.close_slug,
+      far_slug: i.far_slug,
+      distance_score: i.distance_score,
+      judge_score: i.judge?.weighted_score ?? null,
+      judge_note: i.judge?.note ?? null,
+    })),
+    cost: r.cost,
+  };
+}
+
+// MCP-only tool (no cliHints → not registered as a CLI command; the existing CLI_ONLY `brainstorm`
+// command in src/cli.ts stays authoritative for the terminal). Bisociation idea generator.
+const brainstorm: Operation = {
+  name: 'brainstorm',
+  description:
+    'Bisociation idea generator: connects relevant + deliberately distant knowledge into novel, cited, judge-scored ideas. Expensive (~$0.05–0.4, up to ~2 min). mode=brainstorm (balanced) | lsd (wilder, more distant). Returns ideas only — does NOT persist to the brain.',
+  scope: 'read',
+  params: {
+    question: { type: 'string', required: true, description: 'The prompt/problem to brainstorm ideas for.' },
+    mode: {
+      type: 'string',
+      enum: ['brainstorm', 'lsd'],
+      default: 'brainstorm',
+      description: 'brainstorm = balanced (k_close 4, m_far 6). lsd = wilder (m_far 12, higher temperature).',
+    },
+    max_cost_usd: {
+      type: 'number',
+      default: 5,
+      description: 'Hard USD ceiling; aborts before/mid-run if the projected/actual cost exceeds it.',
+    },
+    max_far_set: {
+      type: 'number',
+      description: 'Cap the distant-set size (default 50) to bound cost on large brains.',
+    },
+    verbose: {
+      type: 'boolean',
+      default: false,
+      description: 'Return the full result (all ideas + close/far sets) instead of the compact passed-ideas view.',
+    },
+  },
+  mutating: false,
+  handler: async (ctx, p) => {
+    const { isAvailable } = await import('./ai/gateway.ts');
+    // Fast-fail: without a chat provider, brainstorm would burn ~2 min failing every cross before a
+    // generic error. Surface a clean, immediate error instead.
+    if (!isAvailable('chat')) {
+      throw new OperationError(
+        'chat_unavailable',
+        'brainstorm needs a chat model but none is available.',
+        'Check `gbrain models doctor` and the gateway token.',
+      );
+    }
+    const question = String(p.question ?? '').trim();
+    if (!question) {
+      throw new OperationError('invalid_params', 'brainstorm requires a non-empty `question`.');
+    }
+
+    const { runBrainstorm, BRAINSTORM_PROFILE, LSD_PROFILE } = await import('./brainstorm/orchestrator.ts');
+    const { BudgetExhausted } = await import('./budget/budget-tracker.ts');
+    const { StructuredAgentError } = await import('./errors.ts');
+
+    const profile = p.mode === 'lsd' ? LSD_PROFILE : BRAINSTORM_PROFILE;
+    const maxCostUsd =
+      typeof p.max_cost_usd === 'number' && p.max_cost_usd > 0 ? (p.max_cost_usd as number) : 5;
+    const scope = sourceScopeOpts(ctx);
+    try {
+      const result = await runBrainstorm(ctx.engine, ctx.config, {
+        question,
+        profile,
+        skipCostPreview: true, // MCP is non-TTY; the 10s grace window is skipped anyway
+        maxCostUsd,
+        ...(typeof p.max_far_set === 'number' ? { maxFarSet: p.max_far_set as number } : {}),
+        ...(scope.sourceId !== undefined ? { sourceId: scope.sourceId } : {}),
+        ...(scope.sourceIds !== undefined ? { sourceIds: scope.sourceIds } : {}),
+      });
+      return p.verbose ? result : compactBrainstorm(result);
+    } catch (e) {
+      // dispatch.ts only structures OperationError; convert budget/timeout so the caller sees the reason.
+      if (e instanceof BudgetExhausted) {
+        throw new OperationError(
+          'budget_exhausted',
+          e.message,
+          `Raise max_cost_usd or narrow the question (spent ~$${e.spent.toFixed(2)} of $${e.cap}; reason=${e.reason}).`,
+        );
+      }
+      if (e instanceof StructuredAgentError) {
+        throw new OperationError(e.envelope.code, e.envelope.message, e.envelope.hint);
+      }
+      throw e;
+    }
+  },
+};
+
 export const operations: Operation[] = [
   // Page CRUD
   get_page, put_page, delete_page, list_pages,
@@ -5062,7 +5170,7 @@ export const operations: Operation[] = [
   // v0.36.1.0 (T7) — Hindsight calibration wave: read profile via MCP
   get_calibration_profile,
   // v0.28: Takes + think
-  takes_list, takes_search, think,
+  takes_list, takes_search, think, brainstorm,
   // v0.30: calibration aggregates over takes
   takes_scorecard, takes_calibration,
   // v0.28: whoami + scoped sources management
