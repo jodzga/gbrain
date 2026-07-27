@@ -880,6 +880,11 @@ export async function hybridSearch(
     // ordering means we can't lazy-spread the full opts).
     sourceId: opts?.sourceId,
     sourceIds: opts?.sourceIds,
+    // Scope-filtered recall: the viewer identity is a source-isolation-class
+    // field, so it MUST be re-added here at the explicit drop-point (the same
+    // reason source scoping is — the HNSW inner-CTE ordering forbids a lazy
+    // full-opts spread). Threads into every engine producer's WHERE.
+    viewerAgentId: opts?.viewerAgentId,
     // v0.36 (D11): pass the pre-validated descriptor into the engine so
     // it never has to read config. Engines normalize string-or-descriptor
     // via normalizeEngineColumn; the descriptor path is the strict one.
@@ -1811,12 +1816,19 @@ function rrfKey(r: SearchResult): string {
  *     (order-independent; two different source-sets get distinct keys)
  *   - scalar sourceId           → the id itself (single-source unchanged)
  *   - unscoped                  → `'default'` (single-source brains unchanged)
+ *
+ * Scope-filtered recall: when a viewer identity is present, the visible result
+ * set differs per viewer (agent-memory owner-only pages), so the viewer id is
+ * folded into the scope key — otherwise viewer B could be served viewer A's
+ * cached row (which includes A's owner-only agent-insight pages). Suffix is
+ * appended ONLY when a viewer is set, so absent-viewer keys are byte-identical
+ * to pre-feature behavior.
  */
-export function cacheScopeKey(opts?: { sourceId?: string; sourceIds?: string[] }): string {
-  if (opts?.sourceIds && opts.sourceIds.length > 0) {
-    return '__set__:' + [...opts.sourceIds].sort().join(',');
-  }
-  return opts?.sourceId ?? 'default';
+export function cacheScopeKey(opts?: { sourceId?: string; sourceIds?: string[]; viewerAgentId?: string }): string {
+  const base = opts?.sourceIds && opts.sourceIds.length > 0
+    ? '__set__:' + [...opts.sourceIds].sort().join(',')
+    : (opts?.sourceId ?? 'default');
+  return opts?.viewerAgentId ? `${base}|viewer:${opts.viewerAgentId}` : base;
 }
 
 /**

@@ -49,6 +49,14 @@ export interface DispatchOpts {
    */
   sourceId?: string;
   /**
+   * Scope-filtered recall (v1): server-derived viewer identity for agent-memory
+   * visibility. The HTTP MCP transport sets this from the non-spoofable
+   * `X-Gbrain-Agent-Id` request header (NOT from tool-call args). Threaded into
+   * `OperationContext.viewerAgentId` → every source read op's engine call.
+   * Undefined (no header / CLI / stdio) → no filter (fail-open, pre-feature).
+   */
+  viewerAgentId?: string;
+  /**
    * v0.31 (eD3): hook called by the dispatcher AFTER op.handler succeeds
    * to compute `_meta.brain_hot_memory` for the response. Wrapped in its
    * own try/catch (eE4) so a DB blip in the helper degrades to no _meta
@@ -209,6 +217,8 @@ export function buildOperationContext(
     // CLI / HTTP / stdio transports SHOULD pass an explicit sourceId via opts;
     // this fallback covers code paths that historically passed undefined.
     sourceId: opts.sourceId ?? 'default',
+    // Scope-filtered recall: pass through the transport-set viewer identity.
+    viewerAgentId: opts.viewerAgentId,
     auth: opts.auth,
   };
 }

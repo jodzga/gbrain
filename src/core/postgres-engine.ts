@@ -58,7 +58,7 @@ import { ConnectionManager } from './connection-manager.ts';
 import { logConnectionEvent } from './connection-audit.ts';
 import { validateSlug, contentHash, rowToPage, rowToStalePage, rowToChunk, rowToSearchResult, parseEmbedding, tryParseEmbedding, takeRowToTake, isUndefinedTableError, warnOncePerProcess } from './utils.ts';
 import { resolveBoostMap, resolveHardExcludes } from './search/source-boost.ts';
-import { buildSourceFactorCase, buildHardExcludeClause, buildVisibilityClause, buildRecencyComponentSql, buildBestPerPagePoolCte } from './search/sql-ranking.ts';
+import { buildSourceFactorCase, buildHardExcludeClause, buildVisibilityClause, buildRecencyComponentSql, buildBestPerPagePoolCte, buildMemoryScopeClause } from './search/sql-ranking.ts';
 import { DEFAULT_EMBEDDING_MODEL, DEFAULT_EMBEDDING_DIMENSIONS } from './ai/defaults.ts';
 import { DELETE_BATCH_SIZE } from './engine-constants.ts';
 
@@ -1619,6 +1619,15 @@ export class PostgresEngine implements BrainEngine {
       params.push(opts.sourceId);
       sourceClause = `AND p.source_id = $${params.length}`;
     }
+    // Scope-filtered recall: narrow agent-insight/* pages to the viewer's
+    // visible set. Fail-open when no viewer (byte-identical to pre-feature).
+    // Pushed to the INNER CTE alongside sourceClause so ranking sees a narrowed
+    // candidate pool. Single source of truth: buildMemoryScopeClause.
+    let memoryScopeClause = '';
+    if (opts?.viewerAgentId) {
+      params.push(opts.viewerAgentId);
+      memoryScopeClause = buildMemoryScopeClause(`$${params.length}`);
+    }
     params.push(innerLimit);
     const innerLimitParam = `$${params.length}`;
     params.push(limit);
@@ -1652,6 +1661,7 @@ export class PostgresEngine implements BrainEngine {
           ${afterDateClause}
           ${beforeDateClause}
           ${sourceClause}
+          ${memoryScopeClause}
           ${hardExcludeClause}
           ${visibilityClause}
           -- v0.27.1: hide image rows from text-keyword search so OCR text
@@ -1763,6 +1773,14 @@ export class PostgresEngine implements BrainEngine {
       params.push(opts.sourceId);
       sourceClause = `AND p.source_id = $${params.length}`;
     }
+    // Scope-filtered recall: anchor primitive for two-pass retrieval, so a
+    // cross-viewer anchor would let the walk discover foreign agent-memory.
+    // Same fail-open builder as searchKeyword.
+    let memoryScopeClause = '';
+    if (opts?.viewerAgentId) {
+      params.push(opts.viewerAgentId);
+      memoryScopeClause = buildMemoryScopeClause(`$${params.length}`);
+    }
     params.push(limit);
     const limitParam = `$${params.length}`;
     params.push(offset);
@@ -1791,6 +1809,7 @@ export class PostgresEngine implements BrainEngine {
         ${afterDateClause}
         ${beforeDateClause}
         ${sourceClause}
+        ${memoryScopeClause}
         ${hardExcludeClause}
         ${visibilityClause}
       ORDER BY score DESC
@@ -1887,6 +1906,15 @@ export class PostgresEngine implements BrainEngine {
       params.push(opts.sourceId);
       sourceClause = `AND p.source_id = $${params.length}`;
     }
+    // Scope-filtered recall: narrow the HNSW candidate pool BEFORE re-rank so a
+    // foreign agent-memory chunk can't occupy a candidate slot. Same INNER-CTE
+    // placement + fail-open builder as the source clause. Covers BOTH the text
+    // and image-similarity (embedding_image) paths — one method, one filter.
+    let memoryScopeClause = '';
+    if (opts?.viewerAgentId) {
+      params.push(opts.viewerAgentId);
+      memoryScopeClause = buildMemoryScopeClause(`$${params.length}`);
+    }
     params.push(innerLimit);
     const innerLimitParam = `$${params.length}`;
     params.push(limit);
@@ -1940,6 +1968,7 @@ export class PostgresEngine implements BrainEngine {
           ${afterDateClause}
           ${beforeDateClause}
           ${sourceClause}
+          ${memoryScopeClause}
           ${hardExcludeClause}
           ${visibilityClause}
         ORDER BY cc.${col} <=> ${castSql}

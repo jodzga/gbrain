@@ -392,6 +392,19 @@ export interface OperationContext {
    * satisfied even on single-source brains.
    */
   sourceId: string;
+  /**
+   * Scope-filtered recall (v1) — server-derived viewer identity for agent-memory
+   * visibility. Set by the HTTP MCP transport from the non-spoofable
+   * `X-Gbrain-Agent-Id` request header (via DispatchOpts.viewerAgentId), NEVER
+   * from a caller-supplied op param — an agent shares ONE static token and could
+   * spoof an op arg, but not the transport-set header on the CSM client path.
+   *
+   * Threaded into every source read op's engine call as
+   * `SearchOpts.viewerAgentId`, where `buildMemoryScopeClause` narrows
+   * `agent-insight/*` pages. Undefined (no header) → no filter, byte-identical
+   * to pre-feature behavior (fail-open, like `takesHoldersAllowList`).
+   */
+  viewerAgentId?: string;
 }
 
 /**
@@ -1415,7 +1428,7 @@ const search: Operation = {
     const keywordOnly = (await ctx.engine.getConfig('search.mcp_keyword_only')) === 'true';
 
     if (keywordOnly) {
-      const raw = await ctx.engine.searchKeyword(queryText, { limit, offset, ...scope });
+      const raw = await ctx.engine.searchKeyword(queryText, { limit, offset, ...scope, viewerAgentId: ctx.viewerAgentId });
       const results = dedupResults(raw);
       stampEvidenceSafe(results);
       // #1699: the keyword-only opt-out must STILL surface the content_flag
@@ -1435,6 +1448,7 @@ const search: Operation = {
       offset,
       expansion: false,
       ...scope,
+      viewerAgentId: ctx.viewerAgentId,
       ...(perCallMode ? { mode: perCallMode } : {}),
       onMeta: (m) => { capturedMeta = m; },
     });
@@ -1583,6 +1597,8 @@ const query: Operation = {
         offset: (p.offset as number) || 0,
         embeddingColumn: 'embedding_image',
         ...querySourceScope,
+        // Scope-filtered recall on the image-similarity path (bypasses hybrid).
+        viewerAgentId: ctx.viewerAgentId,
       });
       return results;
     }
@@ -1617,6 +1633,8 @@ const query: Operation = {
       nearSymbol: (p.near_symbol as string) || undefined,
       walkDepth: typeof p.walk_depth === 'number' ? (p.walk_depth as number) : undefined,
       ...querySourceScope,
+      // Scope-filtered recall: server-derived viewer identity (never a param).
+      viewerAgentId: ctx.viewerAgentId,
       // v0.29.1 — agent-explicit recency + salience. Omitted = heuristic defaults.
       salience: p.salience as 'off' | 'on' | 'strong' | undefined,
       recency: p.recency as 'off' | 'on' | 'strong' | undefined,

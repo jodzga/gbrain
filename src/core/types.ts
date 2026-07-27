@@ -1117,6 +1117,18 @@ export interface SearchOpts {
    */
   relationalRetrieval?: boolean;
   relationalRetrievalDepth?: number;
+  /**
+   * Scope-filtered recall (v1) — server-derived viewer identity for agent-memory
+   * visibility. Set from the non-spoofable `X-Gbrain-Agent-Id` request header
+   * (threaded op → hybrid → engine), NEVER from a caller-supplied op param.
+   *
+   * When set, every search producer narrows `agent-insight/*` pages via
+   * `buildMemoryScopeClause`: org/project pages stay shared; `agent`-scope pages
+   * are owner-only (`slug LIKE 'agent-insight/<viewerAgentId>/%'`). All other
+   * pages are unaffected. When UNSET (no header) → no filter, byte-identical to
+   * pre-feature behavior (the fail-open contract, like `takesHoldersAllowList`).
+   */
+  viewerAgentId?: string;
 }
 
 /**

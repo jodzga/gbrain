@@ -156,6 +156,58 @@ export function buildVisibilityClause(pageAlias: string, sourceAlias: string): s
 }
 
 // ============================================================
+// Scope-filtered recall — agent-memory visibility (v1)
+// ============================================================
+
+/**
+ * Build the agent-memory visibility clause for scope-filtered recall.
+ *
+ * The filter applies ONLY to agent-memory pages (slug prefix `agent-insight/`);
+ * every other page is unaffected. For an `agent-insight/*` page, it is visible
+ * to viewer V iff:
+ *   - `frontmatter->>'memory_scope'` ∈ {`org`,`project`} (shared to all viewers), OR
+ *   - `frontmatter->>'memory_scope'` = `agent` AND `slug LIKE 'agent-insight/'||V||'/%'`
+ *     (owner-only).
+ *
+ * Single source of truth for the predicate SQL: every producer in BOTH engines
+ * (searchKeyword / searchKeywordChunks / searchVector, incl. the pglite CJK
+ * fallback) routes through this ONE builder so the four leak surfaces cannot
+ * drift — the recurring postgres/pglite parity + source-isolation bug class.
+ *
+ * FAIL-OPEN by design: `viewerParamPlaceholder` null/empty ⇒ empty string, so
+ * an absent viewer identity is byte-identical to pre-feature behavior (mirrors
+ * the `takesHoldersAllowList` null-check and the `sourceClause` conditional).
+ * The viewer id is a BIND PARAMETER (`$N`), never inlined — injection-safe; the
+ * caller pushes the value and passes its `$N` placeholder here.
+ *
+ * v1 scope semantics: `project` == `org` (shared-to-all). Per-project opt-in
+ * subsetting (a page tagged `project` visible only to viewers on that project)
+ * is a documented future seam — TODO(scope-recall v2): add a `viewerProjects`
+ * bind param and, when set, replace the flat `IN ('org','project')` with
+ * `memory_scope = 'org' OR (memory_scope = 'project' AND project = ANY($projects))`.
+ * NOT built for v1 — do not add it speculatively.
+ *
+ * @param viewerParamPlaceholder — `$N` placeholder for the viewer id bind param,
+ *                                  or null/undefined to disable the filter.
+ * @param pageAlias — page table alias (engine-supplied, trusted). Default `'p'`.
+ * @returns raw SQL fragment with leading `AND`, or `''` when no viewer.
+ */
+export function buildMemoryScopeClause(
+  viewerParamPlaceholder: string | null | undefined,
+  pageAlias = 'p',
+): string {
+  if (!viewerParamPlaceholder) return '';
+  const slug = `${pageAlias}.slug`;
+  const fm = `${pageAlias}.frontmatter`;
+  return (
+    `AND (${slug} NOT LIKE 'agent-insight/%'` +
+    ` OR ${fm}->>'memory_scope' IN ('org','project')` +
+    ` OR (${fm}->>'memory_scope' = 'agent'` +
+    ` AND ${slug} LIKE 'agent-insight/' || ${viewerParamPlaceholder} || '/%'))`
+  );
+}
+
+// ============================================================
 // Per-page max-pool (T1 / D7) — single source of truth
 // ============================================================
 

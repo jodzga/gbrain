@@ -86,6 +86,27 @@ interface AuthResult {
   auth?: AuthInfo;
 }
 
+/**
+ * Scope-filtered recall (v1): the CSM auth helper sets `X-Gbrain-Agent-Id` from
+ * the trusted session env so recall is scoped to the viewing agent's visible
+ * memory. We derive the filter SERVER-SIDE from this header (never a tool-call
+ * arg) because all agents share ONE static token and an op param would be
+ * agent-spoofable.
+ *
+ * Sanitized to a slug charset (`[A-Za-z0-9._-]`, ≤128 chars) — the value flows
+ * into a parameterized `slug LIKE 'agent-insight/'||$N||'/%'`, so it is already
+ * injection-safe (bind param), but constraining the charset also removes any
+ * LIKE-wildcard (`%`/`_`) ambiguity in the owner-segment match. A malformed or
+ * absent header yields `undefined` ⇒ no filter (fail-open, byte-identical to
+ * pre-feature behavior — the same contract as an absent viewer everywhere else).
+ */
+export function parseViewerAgentId(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > 128) return undefined;
+  return /^[A-Za-z0-9._-]+$/.test(trimmed) ? trimmed : undefined;
+}
+
 /* Legacy token source-scope parsing lives in core/legacy-token-scope.ts and is
  * re-exported above so the legacy HTTP transport and OAuth provider cannot drift. */
 
@@ -379,10 +400,16 @@ export async function startHttpTransport(opts: HttpTransportOptions) {
         // takes_search / query (when it returns takes) can server-side filter.
         // v0.34.1 (#861): thread source-isolation scope. Legacy access_tokens
         // path defaults to 'default' per AuthResult.sourceId above.
+        // Scope-filtered recall: derive the viewer identity from the
+        // transport-set `X-Gbrain-Agent-Id` header (non-spoofable on the CSM
+        // client path; sanitized to a slug charset). Absent/malformed → no
+        // filter (fail-open). Threaded into OperationContext.viewerAgentId.
+        const viewerAgentId = parseViewerAgentId(req.headers.get('X-Gbrain-Agent-Id'));
         const result = await dispatchToolCall(engine, toolName, args, {
           remote: true,
           takesHoldersAllowList: auth.takesHoldersAllowList,
           sourceId: auth.sourceId,
+          viewerAgentId,
           // #1336: thread the token's federated_read grant so read ops scope
           // to the operator-granted sources via sourceScopeOpts.
           auth: auth.auth,

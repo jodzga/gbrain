@@ -50,7 +50,7 @@ import { sanitizeForJsonb, buildLinkRows, buildTimelineRows, buildTakeRows } fro
 import { GBrainError, PAGE_SORT_SQL, ENRICH_ORDER_SQL } from './types.ts';
 import { computeAnomaliesFromBuckets } from './cycle/anomaly.ts';
 import { resolveBoostMap, resolveHardExcludes } from './search/source-boost.ts';
-import { buildSourceFactorCase, buildHardExcludeClause, buildVisibilityClause, buildRecencyComponentSql, buildBestPerPagePoolCte } from './search/sql-ranking.ts';
+import { buildSourceFactorCase, buildHardExcludeClause, buildVisibilityClause, buildRecencyComponentSql, buildBestPerPagePoolCte, buildMemoryScopeClause } from './search/sql-ranking.ts';
 import {
   normalizeEngineColumn,
   buildVectorCastFragment,
@@ -1568,6 +1568,12 @@ export class PGLiteEngine implements BrainEngine {
       params.push(opts.sourceId);
       extraFilter += ` AND p.source_id = $${params.length}`;
     }
+    // Scope-filtered recall: narrow agent-insight/* to the viewer's visible
+    // set. Fail-open when no viewer. Postgres-engine parity via one builder.
+    if (opts?.viewerAgentId) {
+      params.push(opts.viewerAgentId);
+      extraFilter += ` ${buildMemoryScopeClause(`$${params.length}`)}`;
+    }
 
     const { rows } = await this.db.query(
       `WITH ranked AS (
@@ -1670,6 +1676,12 @@ export class PGLiteEngine implements BrainEngine {
     } else if (opts?.sourceId) {
       params.push(opts.sourceId);
       extraFilter += ` AND p.source_id = $${params.length}`;
+    }
+    // Scope-filtered recall on the CJK fallback path (leak-completeness: this
+    // ILIKE branch is the keyword + keyword-chunks producer for CJK queries).
+    if (opts?.viewerAgentId) {
+      params.push(opts.viewerAgentId);
+      extraFilter += ` ${buildMemoryScopeClause(`$${params.length}`)}`;
     }
 
     // Bigram-frequency count: count occurrences of $qRaw in chunk_text via
@@ -1799,6 +1811,12 @@ export class PGLiteEngine implements BrainEngine {
       params.push(opts.sourceId);
       extraFilter += ` AND p.source_id = $${params.length}`;
     }
+    // Scope-filtered recall: same anchor-leak concern as source isolation —
+    // a foreign agent-memory anchor would seed the two-pass walk. Fail-open.
+    if (opts?.viewerAgentId) {
+      params.push(opts.viewerAgentId);
+      extraFilter += ` ${buildMemoryScopeClause(`$${params.length}`)}`;
+    }
 
     // visibilityClause already declared above (v0.32.7: hoisted so CJK branch can reuse).
 
@@ -1889,6 +1907,13 @@ export class PGLiteEngine implements BrainEngine {
     } else if (opts?.sourceId) {
       params.push(opts.sourceId);
       extraFilter += ` AND p.source_id = $${params.length}`;
+    }
+    // Scope-filtered recall in the INNER CTE (narrows the HNSW candidate pool
+    // before re-rank; same placement as source isolation). Covers the
+    // image-similarity path too (embedding_image is the same method). Fail-open.
+    if (opts?.viewerAgentId) {
+      params.push(opts.viewerAgentId);
+      extraFilter += ` ${buildMemoryScopeClause(`$${params.length}`)}`;
     }
 
     // v0.26.5: visibility filter applied in the inner CTE so HNSW sees the
