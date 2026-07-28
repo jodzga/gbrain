@@ -123,10 +123,27 @@ describe('leak-completeness — hybrid drop-point + op/dispatch/http threading',
     expect(dispatch).toMatch(/viewerAgentId:\s*opts\.viewerAgentId/);
   });
 
-  test('http-transport.ts reads X-Gbrain-Agent-Id and threads it into dispatch', () => {
+  test('http-transport.ts (superseded transport) reads X-Gbrain-Agent-Id and threads it into dispatch', () => {
     const http = SRC('mcp/http-transport.ts');
     expect(http.toLowerCase()).toContain('x-gbrain-agent-id');
     expect(http).toContain('viewerAgentId');
+  });
+
+  // Regression guard for the 8cbfed0 gap: `gbrain serve --http` runs the OAuth
+  // server in commands/serve-http.ts (see serve.ts: "--http dispatches to the
+  // full OAuth 2.1 server (serve-http.ts) ... startHttpTransport ... superseded"),
+  // NOT mcp/http-transport.ts. The original wave wired every layer EXCEPT this
+  // one, so viewerAgentId was always undefined at runtime → filter inert. This
+  // pins the header read + threading in the transport `serve --http` actually runs.
+  test('serve-http.ts (the OAuth server `serve --http` runs) reads X-Gbrain-Agent-Id and threads it into its dispatch call', () => {
+    const sh = SRC('commands/serve-http.ts');
+    expect(sh.toLowerCase()).toContain('x-gbrain-agent-id');
+    expect(sh).toContain('parseViewerAgentId(');
+    // The viewer id must be carried INTO the dispatchToolCall opts (not merely
+    // computed and dropped): scan each dispatchToolCall(...) opts block.
+    const dispatchCalls = sh.match(/dispatchToolCall\([\s\S]*?\n {8}\}\);/g) ?? [];
+    expect(dispatchCalls.length).toBeGreaterThanOrEqual(1);
+    expect(dispatchCalls.some((c) => c.includes('viewerAgentId'))).toBe(true);
   });
 });
 

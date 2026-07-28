@@ -29,6 +29,7 @@ import { GBrainOAuthProvider, validateTokenEndpointAuthMethod } from '../core/oa
 import type { SqlQuery } from '../core/oauth-provider.ts';
 import { hasScope, ALLOWED_SCOPES_LIST, normalizeScopesInput } from '../core/scope.ts';
 import { summarizeMcpParams, dispatchToolCall } from '../mcp/dispatch.ts';
+import { parseViewerAgentId } from '../mcp/http-transport.ts';
 import { paramDefToSchema } from '../mcp/tool-defs.ts';
 import { getBrainHotMemoryMeta } from '../core/facts/meta-hook.ts';
 import { loadConfig } from '../core/config.ts';
@@ -1438,6 +1439,15 @@ export async function runServeHttp(engine: BrainEngine, options: ServeHttpOption
     const startTime = Date.now();
     const authInfo = (req as any).auth as AuthInfo;
 
+    // Scope-filtered recall: derive the viewer identity from the CSM-set
+    // `X-Gbrain-Agent-Id` request header (transport-set, non-spoofable on the
+    // client path; sanitized to a slug charset). Absent/malformed → undefined
+    // → fail-open (no scope filter). Threaded into OperationContext.viewerAgentId
+    // via dispatchToolCall below so `buildMemoryScopeClause` can narrow
+    // agent-insight/* recall. NB: `serve --http` runs THIS OAuth server, not the
+    // superseded `http-transport.ts`, so the header read must live here too.
+    const viewerAgentId = parseViewerAgentId(req.get('X-Gbrain-Agent-Id'));
+
     // Human-readable agent name is now threaded through AuthInfo by
     // verifyAccessToken (which JOINs oauth_clients in its existing token
     // SELECT). No per-request DB roundtrip needed. Falls back to clientId
@@ -1603,6 +1613,7 @@ export async function runServeHttp(engine: BrainEngine, options: ServeHttpOption
           remote: true,
           takesHoldersAllowList: tokenAllowList,
           sourceId: tokenSourceId,
+          viewerAgentId,
           metaHook: getBrainHotMemoryMeta,
           // v0.31 follow-up fix: thread auth so the whoami op (and any
           // future scope-aware handlers) can introspect the caller. The
