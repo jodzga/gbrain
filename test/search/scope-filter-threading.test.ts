@@ -138,7 +138,9 @@ describe('leak-completeness — hybrid drop-point + op/dispatch/http threading',
   test('serve-http.ts (the OAuth server `serve --http` runs) reads X-Gbrain-Agent-Id and threads it into its dispatch call', () => {
     const sh = SRC('commands/serve-http.ts');
     expect(sh.toLowerCase()).toContain('x-gbrain-agent-id');
-    expect(sh).toContain('parseViewerAgentId(');
+    // Resolves the viewer id from BOTH the header and the `?agentId=` query
+    // fallback (codex clients that can't set a header) via the shared helper.
+    expect(sh).toContain('resolveViewerAgentId(');
     // The viewer id must be carried INTO the dispatchToolCall opts (not merely
     // computed and dropped): scan each dispatchToolCall(...) opts block.
     const dispatchCalls = sh.match(/dispatchToolCall\([\s\S]*?\n {8}\}\);/g) ?? [];

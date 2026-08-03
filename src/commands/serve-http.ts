@@ -29,7 +29,7 @@ import { GBrainOAuthProvider, validateTokenEndpointAuthMethod } from '../core/oa
 import type { SqlQuery } from '../core/oauth-provider.ts';
 import { hasScope, ALLOWED_SCOPES_LIST, normalizeScopesInput } from '../core/scope.ts';
 import { summarizeMcpParams, dispatchToolCall } from '../mcp/dispatch.ts';
-import { parseViewerAgentId } from '../mcp/http-transport.ts';
+import { resolveViewerAgentId } from '../mcp/http-transport.ts';
 import { paramDefToSchema } from '../mcp/tool-defs.ts';
 import { getBrainHotMemoryMeta } from '../core/facts/meta-hook.ts';
 import { loadConfig } from '../core/config.ts';
@@ -1446,7 +1446,16 @@ export async function runServeHttp(engine: BrainEngine, options: ServeHttpOption
     // via dispatchToolCall below so `buildMemoryScopeClause` can narrow
     // agent-insight/* recall. NB: `serve --http` runs THIS OAuth server, not the
     // superseded `http-transport.ts`, so the header read must live here too.
-    const viewerAgentId = parseViewerAgentId(req.get('X-Gbrain-Agent-Id'));
+    //
+    // URL fallback (`POST /mcp?agentId=<slug>`): some MCP clients cannot set a
+    // custom request header — notably codex 0.144.4, whose HTTP MCP config
+    // exposes only `url` + `bearer_token_env_var`. Such clients carry the scope
+    // in the URL instead. `resolveViewerAgentId` prefers the header, string-guards
+    // the query value (a duplicated `?agentId=a&agentId=b` is an ARRAY → undefined,
+    // never a throw), and runs both through the same charset/length validator.
+    // Auth is still enforced by `requireBearerAuth` above; the param only supplies
+    // identity/scope, never authorization.
+    const viewerAgentId = resolveViewerAgentId(req.get('X-Gbrain-Agent-Id'), req.query.agentId);
 
     // Human-readable agent name is now threaded through AuthInfo by
     // verifyAccessToken (which JOINs oauth_clients in its existing token

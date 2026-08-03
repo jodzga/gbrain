@@ -15,7 +15,7 @@
 
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test';
 import { createHash } from 'crypto';
-import { startHttpTransport } from '../src/mcp/http-transport.ts';
+import { startHttpTransport, resolveViewerAgentId } from '../src/mcp/http-transport.ts';
 import { RateLimiter } from '../src/mcp/rate-limit.ts';
 
 type SqlResult = unknown[] | unknown;
@@ -620,5 +620,56 @@ describe('http-transport: mcp_request_log audit', () => {
       expect(row.token_name).toBeNull();
       expect(row.status).toBe('auth_failed');
     } finally { srv.stop(); }
+  });
+});
+
+/**
+ * Viewer-id resolution from BOTH transport channels (header + URL query param).
+ *
+ * The header is the primary channel; the `?agentId=` query fallback exists for
+ * MCP clients that cannot set a custom header (codex 0.144.4). This pins the
+ * precedence + the string-guard: Express `req.query.agentId` is
+ * `string | string[] | ParsedQs | undefined`, and a duplicated param yields an
+ * ARRAY — which must collapse to `undefined` (fail-open) and NEVER throw.
+ */
+describe('resolveViewerAgentId — header + query-param precedence and fail-open', () => {
+  test('header only → scoped from the header', () => {
+    expect(resolveViewerAgentId('pr-reviewer', undefined)).toBe('pr-reviewer');
+  });
+
+  test('query only → scoped from the query (codex path)', () => {
+    expect(resolveViewerAgentId(null, 'pr-reviewer')).toBe('pr-reviewer');
+    expect(resolveViewerAgentId(undefined, 'pr-reviewer')).toBe('pr-reviewer');
+  });
+
+  test('both present → header WINS', () => {
+    expect(resolveViewerAgentId('from-header', 'from-query')).toBe('from-header');
+  });
+
+  test('neither → undefined (fail-open, global recall)', () => {
+    expect(resolveViewerAgentId(null, undefined)).toBeUndefined();
+    expect(resolveViewerAgentId(undefined, undefined)).toBeUndefined();
+    expect(resolveViewerAgentId('', '')).toBeUndefined();
+  });
+
+  test('duplicated query param (ARRAY) → undefined, never throws', () => {
+    expect(resolveViewerAgentId(undefined, ['a', 'b'])).toBeUndefined();
+    // A valid header still wins even when the query is a hostile array.
+    expect(resolveViewerAgentId('pr-reviewer', ['a', 'b'])).toBe('pr-reviewer');
+  });
+
+  test('non-string query (object / number) → undefined, never throws', () => {
+    expect(resolveViewerAgentId(undefined, { nested: 'x' })).toBeUndefined();
+    expect(resolveViewerAgentId(undefined, 123 as unknown)).toBeUndefined();
+  });
+
+  test('malformed query value → undefined (same charset/length validator as the header)', () => {
+    expect(resolveViewerAgentId(undefined, 'has spaces')).toBeUndefined();
+    expect(resolveViewerAgentId(undefined, 'wild%card')).toBeUndefined();
+    expect(resolveViewerAgentId(undefined, 'a'.repeat(129))).toBeUndefined();
+  });
+
+  test('valid query value is trimmed like the header', () => {
+    expect(resolveViewerAgentId(undefined, '  pr-reviewer  ')).toBe('pr-reviewer');
   });
 });

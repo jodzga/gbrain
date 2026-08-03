@@ -107,6 +107,31 @@ export function parseViewerAgentId(raw: string | null | undefined): string | und
   return /^[A-Za-z0-9._-]+$/.test(trimmed) ? trimmed : undefined;
 }
 
+/**
+ * Resolve the viewer agent id from BOTH transport channels, header first.
+ *
+ * The `X-Gbrain-Agent-Id` header is the primary channel (CSM's `mcp-auth.sh`
+ * sets it for Claude/isaac sessions). But some MCP clients cannot set a custom
+ * request header — notably codex 0.144.4, whose HTTP MCP config exposes only
+ * `url` + `bearer_token_env_var`. Those clients carry the scope in the URL as
+ * `?agentId=<slug>` instead. The header WINS when both are present.
+ *
+ * `query` comes from Express `req.query.agentId`, whose runtime type is
+ * `string | string[] | ParsedQs | undefined` — a duplicated `?agentId=a&agentId=b`
+ * yields an ARRAY. We accept ONLY a string; anything else (array/object/absent)
+ * collapses to `undefined` so it can never reach `parseViewerAgentId`'s `.trim()`
+ * and throw. The result flows through the same charset/length validator, so both
+ * channels are sanitized identically and an absent/invalid value is fail-open
+ * (no scope filter — byte-identical to pre-feature behavior).
+ */
+export function resolveViewerAgentId(
+  header: string | null | undefined,
+  query: unknown
+): string | undefined {
+  const fromQuery = typeof query === 'string' ? query : undefined;
+  return parseViewerAgentId(header ?? fromQuery);
+}
+
 /* Legacy token source-scope parsing lives in core/legacy-token-scope.ts and is
  * re-exported above so the legacy HTTP transport and OAuth provider cannot drift. */
 
