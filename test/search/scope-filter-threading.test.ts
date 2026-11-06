@@ -34,8 +34,8 @@ describe('buildMemoryScopeClause — predicate shape + fail-open', () => {
     expect(clause).toContain("p.slug NOT LIKE 'agent-insight/%'");
     // org + project are shared to all viewers.
     expect(clause).toContain("p.frontmatter->>'memory_scope' IN ('org','project')");
-    // agent-scope is owner-only, keyed on the viewer bind param.
-    expect(clause).toContain("p.frontmatter->>'memory_scope' = 'agent'");
+    // agent-scope is owner-only, keyed on the viewer bind param; an absent/empty mark counts as agent.
+    expect(clause).toContain("COALESCE(NULLIF(p.frontmatter->>'memory_scope', ''), 'agent') = 'agent'");
     expect(clause).toContain("p.slug LIKE 'agent-insight/' || $7 || '/%'");
     // Uses the caller-supplied bind placeholder (parameterized, not inlined).
     expect(clause).toContain('$7');

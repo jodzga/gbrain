@@ -7,7 +7,10 @@
  * is visible to viewer V iff:
  *   - frontmatter.memory_scope ∈ {org, project}  (shared to all viewers), OR
  *   - frontmatter.memory_scope = agent  AND  slug LIKE 'agent-insight/<V>/%'
- *     (owner-only).
+ *     (owner-only), OR
+ *   - frontmatter.memory_scope is ABSENT (or empty)  AND  slug LIKE 'agent-insight/<V>/%'
+ *     (an unmarked page is private to the owner its slug names).
+ * An unrecognized memory_scope value is hidden from every identified viewer.
  * Non-`agent-insight/` pages are NEVER filtered. Absent viewer ⇒ no filter
  * (byte-identical to pre-feature behavior — the fail-open contract).
  *
@@ -49,6 +52,12 @@ const SEEDS: Array<{ slug: string; scope?: string; cos: number; other: number }>
   { slug: 'agent-insight/agent-a/team', scope: 'org', cos: 0.93, other: 12 },
   { slug: 'agent-insight/agent-b/proj', scope: 'project', cos: 0.92, other: 13 },
   { slug: 'wiki/general-knowledge', cos: 0.91, other: 14 }, // non-agent-insight
+  // No memory_scope mark at all — what an agent's own `put_page` writes when it omits the mark.
+  { slug: 'agent-insight/agent-a/unmarked', cos: 0.9, other: 15 },
+  // An empty mark is treated as no mark.
+  { slug: 'agent-insight/agent-b/blank', scope: '', cos: 0.89, other: 16 },
+  // An unrecognized mark is NOT a scope: fail closed for every identified viewer.
+  { slug: 'agent-insight/agent-a/odd', scope: 'secret', cos: 0.88, other: 17 },
 ];
 
 beforeAll(async () => {
@@ -67,7 +76,7 @@ beforeAll(async () => {
       title: s.slug,
       compiled_truth: `${QWORD} body for ${s.slug}`,
       timeline: '',
-      ...(s.scope ? { frontmatter: { memory_scope: s.scope } } : {}),
+      ...(s.scope !== undefined ? { frontmatter: { memory_scope: s.scope } } : {}),
     });
     await engine.upsertChunks(s.slug, [
       {
@@ -131,6 +140,24 @@ describe('scope-filtered recall — visibility matrix (all producers, pglite)', 
         expect(slugs.has('agent-insight/agent-a/private')).toBe(false);
         expect(slugs.has('agent-insight/agent-b/private')).toBe(false);
         for (const s of SHARED_AND_ORDINARY) expect(slugs.has(s)).toBe(true);
+      });
+
+      test('an UNMARKED page is private to the owner its slug names (never hidden from its owner)', async () => {
+        const a = new Set((await p.run({ viewerAgentId: 'agent-a' })).map(r => r.slug));
+        const b = new Set((await p.run({ viewerAgentId: 'agent-b' })).map(r => r.slug));
+        const c = new Set((await p.run({ viewerAgentId: 'agent-c' })).map(r => r.slug));
+        expect(a.has('agent-insight/agent-a/unmarked')).toBe(true); // its owner
+        expect(b.has('agent-insight/agent-a/unmarked')).toBe(false); // another agent
+        expect(c.has('agent-insight/agent-a/unmarked')).toBe(false);
+        expect(b.has('agent-insight/agent-b/blank')).toBe(true); // an empty mark = unmarked
+        expect(a.has('agent-insight/agent-b/blank')).toBe(false);
+      });
+
+      test('an unrecognized memory_scope is hidden from every identified viewer, owner included', async () => {
+        for (const v of ['agent-a', 'agent-b', 'agent-c']) {
+          const slugs = new Set((await p.run({ viewerAgentId: v })).map(r => r.slug));
+          expect(slugs.has('agent-insight/agent-a/odd')).toBe(false);
+        }
       });
     });
   }

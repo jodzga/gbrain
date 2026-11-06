@@ -167,7 +167,13 @@ export function buildVisibilityClause(pageAlias: string, sourceAlias: string): s
  * to viewer V iff:
  *   - `frontmatter->>'memory_scope'` ∈ {`org`,`project`} (shared to all viewers), OR
  *   - `frontmatter->>'memory_scope'` = `agent` AND `slug LIKE 'agent-insight/'||V||'/%'`
- *     (owner-only).
+ *     (owner-only), where an ABSENT or empty `memory_scope` counts as `agent`.
+ *
+ * Why an unmarked page is owner-private (not hidden from everyone): agents write their own notes
+ * with `put_page` under `agent-insight/<self>/<key>` and often omit the mark. Hiding those from
+ * every identified viewer hid them from their own author (38 such pages in prod by 2026-11-06).
+ * The slug already names the owner, so owner-private is the safe reading: no other identified
+ * viewer gains anything. An UNRECOGNIZED mark stays hidden from every identified viewer.
  *
  * Single source of truth for the predicate SQL: every producer in BOTH engines
  * (searchKeyword / searchKeywordChunks / searchVector, incl. the pglite CJK
@@ -202,7 +208,7 @@ export function buildMemoryScopeClause(
   return (
     `AND (${slug} NOT LIKE 'agent-insight/%'` +
     ` OR ${fm}->>'memory_scope' IN ('org','project')` +
-    ` OR (${fm}->>'memory_scope' = 'agent'` +
+    ` OR (COALESCE(NULLIF(${fm}->>'memory_scope', ''), 'agent') = 'agent'` +
     ` AND ${slug} LIKE 'agent-insight/' || ${viewerParamPlaceholder} || '/%'))`
   );
 }
